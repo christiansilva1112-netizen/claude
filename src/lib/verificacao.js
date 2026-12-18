@@ -31,10 +31,54 @@ function normalizarTelefone(texto) {
   return d;
 }
 
-// Conjunto de números oficiais já normalizados (só dígitos, sem DDI).
-const DIGITOS_OFICIAIS = new Set(
-  NUMEROS_OFICIAIS_LIVELO.map((n) => normalizarTelefone(n))
-);
+// Lista de números oficiais já normalizados (só dígitos, sem DDI), ex: "4899202570".
+const OFICIAIS_DIGITOS = NUMEROS_OFICIAIS_LIVELO.map((n) => normalizarTelefone(n));
+
+// Detecta se o texto do número tem máscara (dígitos ocultos).
+function temMascara(texto) {
+  return /[*•·xX\u2022\u25CF\u2219\u00B7]/.test(texto || "");
+}
+
+// Extrai o "núcleo" do número: só os dígitos VISÍVEIS, sem DDI 55.
+// Com máscara, os dígitos ocultos somem, sobrando geralmente DDD + final.
+function nucleoDigitos(texto) {
+  let d = (texto || "").replace(/\D/g, "");
+  const mascarado = temMascara(texto);
+  // Remove DDI 55 do início quando é número internacional (longo) ou mascarado curto.
+  if (d.startsWith("55") && d.length > 6 && (d.length > 11 || mascarado)) {
+    d = d.slice(2);
+  }
+  return d;
+}
+
+/**
+ * Verifica se o número lido é compatível com algum número oficial.
+ * - Número SEM máscara: exige que bata INTEIRO (DDD + 9 dígitos).
+ * - Número COM máscara (ex "(48) ****-2570"): exige que o DDD e os 4 últimos
+ *   dígitos visíveis batam com um oficial (o que já distingue 2570 de 3292).
+ * Retorna o número oficial que bateu (string de dígitos) ou null.
+ */
+function bateComOficial(numeroLido) {
+  const nucleo = nucleoDigitos(numeroLido);
+  if (!nucleo) return null;
+  const mascarado = temMascara(numeroLido);
+
+  if (!mascarado) {
+    // Sem máscara: comparação exata do número completo.
+    return OFICIAIS_DIGITOS.includes(nucleo) ? nucleo : null;
+  }
+
+  // Com máscara: precisa de pelo menos DDD (2) + 4 finais = 6 dígitos visíveis.
+  if (nucleo.length < 6) return null;
+  const ddd = nucleo.slice(0, 2);
+  const final4 = nucleo.slice(-4);
+  for (const oficial of OFICIAIS_DIGITOS) {
+    if (oficial.slice(0, 2) === ddd && oficial.slice(-4) === final4) {
+      return oficial;
+    }
+  }
+  return null;
+}
 
 /**
  * Normaliza a imagem recebida para { mimeType, base64 }.
@@ -136,7 +180,7 @@ do site ou aplicativo da LIVELO mostrando os DADOS CADASTRAIS / TELEFONE do titu
 Responda APENAS com um JSON válido, sem texto fora do JSON, neste formato exato:
 {
   "ehTelaLivelo": boolean,        // true se é claramente uma tela do site/app da Livelo
-  "numeroEncontrado": string|null,// o número de telefone/celular que aparece na tela (como está escrito), ou null
+  "numeroEncontrado": string|null,// o número de telefone/celular EXATAMENTE como aparece na tela, INCLUINDO os caracteres de máscara (ex: "55 (48) ****-2570"), ou null
   "suspeitaEdicao": boolean,      // true se a imagem parece editada, montada, fonte estranha, recorte suspeito
   "confianca": number,            // 0 a 100, sua confiança geral na análise
   "observacao": string            // 1 frase curta em português explicando o que você viu
@@ -144,7 +188,7 @@ Responda APENAS com um JSON válido, sem texto fora do JSON, neste formato exato
 
 Regras:
 - Se a imagem não for uma tela da Livelo (for outro site, foto, documento, etc.), ehTelaLivelo = false.
-- Leia o telefone exatamente como aparece, incluindo DDD.
+- Transcreva o telefone EXATAMENTE como aparece, incluindo DDD e os asteriscos/bolinhas da máscara, se houver. NÃO invente os dígitos escondidos. Se um dígito está oculto, escreva "*" no lugar.
 - Marque suspeitaEdicao = true se notar sinais de manipulação (texto desalinhado, fontes diferentes, pixels borrados ao redor do número, etc.).
 `.trim();
 
@@ -180,9 +224,10 @@ Regras:
     }
 
     const numeroEncontrado = parsed.numeroEncontrado || null;
-    const digitosEncontrado = normalizarTelefone(numeroEncontrado);
-    const contemNumeroOficial =
-      !!digitosEncontrado && DIGITOS_OFICIAIS.has(digitosEncontrado);
+    const oficialQueBateu = bateComOficial(numeroEncontrado);
+    const contemNumeroOficial = !!oficialQueBateu;
+    // Se o número estava mascarado, registramos (confiança um pouco menor).
+    const numeroEstavaMascarado = /[*•·xX\u2022]/.test(numeroEncontrado || "");
 
     const ehTelaLivelo = !!parsed.ehTelaLivelo;
     const suspeitaEdicao = !!parsed.suspeitaEdicao;
@@ -203,6 +248,7 @@ Regras:
       ehTelaLivelo,
       numeroEncontrado,
       contemNumeroOficial,
+      numeroEstavaMascarado,
       suspeitaEdicao,
       confianca,
       observacao: parsed.observacao || "",
