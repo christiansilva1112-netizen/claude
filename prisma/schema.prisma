@@ -32,6 +32,7 @@ model User {
   printLiveloVeredito String?   @default("NAO_ANALISADO") // NAO_ANALISADO, APROVADO, REPROVADO, DUVIDA, ERRO
   printLiveloAnalise  String?   @db.Text                  // JSON com o resultado completo da análise
   printLiveloAnalisadoEm DateTime?
+  printLiveloNotificadoEm DateTime?                       // Última vez que avisamos o cliente no WhatsApp sobre o print
 
   // Credenciais da Livelo
   liveloEmail    String?

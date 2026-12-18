@@ -5,6 +5,7 @@
 // cliente enviou (print) para confirmar se o número oficial está no cadastro dele.
 
 import { prisma } from "@/lib/prisma";
+import { enviarMensagemZapi } from "@/lib/zapi";
 
 // Números oficiais da equipe que podem constar no cadastro da Livelo do cliente.
 // Qualquer um deles é aceito. Pode ser sobrescrito por variável de ambiente
@@ -280,9 +281,88 @@ export async function analisarESalvarPrintLivelo(userId, imagem) {
         printLiveloAnalisadoEm: new Date(),
       },
     });
+
+    // Se o print NÃO foi aprovado, avisa o cliente no WhatsApp para corrigir.
+    if (resultado.veredito !== "APROVADO") {
+      await notificarClientePrintProblema(userId, resultado).catch((e) =>
+        console.error("[verificacao] Falha ao notificar cliente:", e)
+      );
+    }
+
     return resultado;
   } catch (e) {
     console.error("[verificacao] Falha ao analisar/salvar print da Livelo:", e);
     return null;
+  }
+}
+
+// Monta o texto do WhatsApp conforme o problema encontrado no print.
+function montarMensagemProblema(primeiroNome, resultado) {
+  const ola = `Oi, ${primeiroNome}! 😊 Aqui é da Esmeris Milhas.`;
+  const numeros = NUMEROS_OFICIAIS_LIVELO.join(" ou ");
+
+  if (resultado.veredito === "DUVIDA") {
+    // É tela da Livelo, mas o número não é o oficial (ou não deu pra ler o final).
+    return (
+      `${ola}\n\n` +
+      `Dei uma conferida no print que você enviou da Livelo e o *telefone cadastrado ainda não é o nosso número oficial* 📵.\n\n` +
+      `Para liberar o seu bônus, o telefone na sua conta Livelo precisa ser: *${numeros}*.\n\n` +
+      `Como corrigir:\n` +
+      `1️⃣ Entre no app/site da Livelo\n` +
+      `2️⃣ Vá em Perfil → Dados Cadastrais → Telefone\n` +
+      `3️⃣ Troque para *${numeros}*\n` +
+      `4️⃣ Tire um novo print e me envie aqui mesmo 📲\n\n` +
+      `Assim que você mandar, eu confiro na hora! 💛`
+    );
+  }
+
+  if (resultado.veredito === "REPROVADO") {
+    return (
+      `${ola}\n\n` +
+      `Recebi seu comprovante, mas *não consegui validar que é uma tela da Livelo* mostrando o telefone 🤔.\n\n` +
+      `Pode me enviar um print *direto da tela de Dados Cadastrais da Livelo*, mostrando o telefone *${numeros}* cadastrado? ` +
+      `Precisa ser a tela original (sem cortes ou edição), para eu liberar seu bônus. 🙏`
+    );
+  }
+
+  // ERRO ou qualquer outro caso: pedido genérico de reenvio.
+  return (
+    `${ola}\n\n` +
+    `Tentei conferir seu print da Livelo mas a imagem não ficou legível 😕. ` +
+    `Pode reenviar um print nítido da tela de *Dados Cadastrais da Livelo* mostrando o telefone *${numeros}*? Obrigada! 💛`
+  );
+}
+
+/**
+ * Avisa o cliente no WhatsApp quando o print não foi aprovado.
+ * Respeita um tempo mínimo entre avisos (cooldown) para não virar spam.
+ */
+async function notificarClientePrintProblema(userId, resultado) {
+  // Permite desligar o aviso automático por variável de ambiente.
+  if (process.env.NOTIFICAR_PRINT_WHATSAPP === "false") return;
+
+  const COOLDOWN_HORAS = Number(process.env.PRINT_AVISO_COOLDOWN_HORAS || 6);
+
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { nome: true, telefone: true, printLiveloNotificadoEm: true },
+  });
+  if (!user || !user.telefone) return;
+
+  // Cooldown: não avisa de novo se já avisou há menos de X horas.
+  if (user.printLiveloNotificadoEm) {
+    const horas = (Date.now() - new Date(user.printLiveloNotificadoEm).getTime()) / 36e5;
+    if (horas < COOLDOWN_HORAS) return;
+  }
+
+  const primeiroNome = (user.nome || "").split(" ")[0] || "tudo bem";
+  const texto = montarMensagemProblema(primeiroNome, resultado);
+
+  const ok = await enviarMensagemZapi(user.telefone, texto);
+  if (ok) {
+    await prisma.user.update({
+      where: { id: userId },
+      data: { printLiveloNotificadoEm: new Date() },
+    });
   }
 }
