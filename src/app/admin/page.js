@@ -78,6 +78,7 @@ export default function AdminDashboard() {
 
   // Modal de Detalhes
   const [usuarioSelecionado, setUsuarioSelecionado] = useState(null);
+  const [analisandoPrint, setAnalisandoPrint] = useState(false);
   const [atualizandoStatus, setAtualizandoStatus] = useState(false);
   const [fazendoCadastroSmiles, setFazendoCadastroSmiles] = useState(false);
   const [excluindoUsuario, setExcluindoUsuario] = useState(false);
@@ -914,6 +915,42 @@ export default function AdminDashboard() {
     setPullYAdmin(0);
     touchStartYAdmin.current = 0;
   }, [pullYAdmin, silentRefreshAdmin]);
+
+  const handleVerificarPrint = async (userId) => {
+    setAnalisandoPrint(true);
+    try {
+      const res = await adminFetch("/api/admin/verificar-print", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "Erro ao analisar o print.");
+      }
+      const r = data.resultado;
+      // Atualiza o usuário selecionado com o resultado da IA
+      if (usuarioSelecionado && usuarioSelecionado.id === userId) {
+        setUsuarioSelecionado((prev) => ({
+          ...prev,
+          printLiveloVeredito: r.veredito,
+          printLiveloAnalise: JSON.stringify(r),
+          printLiveloAnalisadoEm: r.analisadoEm,
+        }));
+      }
+      setUsers((prev) =>
+        prev.map((u) =>
+          u.id === userId
+            ? { ...u, printLiveloVeredito: r.veredito, printLiveloAnalise: JSON.stringify(r) }
+            : u
+        )
+      );
+    } catch (error) {
+      alert(error.message);
+    } finally {
+      setAnalisandoPrint(false);
+    }
+  };
 
   const handleUpdateStatus = async (userId, novoStatus, motivo = null, forceBatchId = null) => {
     setAtualizandoStatus(true);
@@ -4165,6 +4202,16 @@ export default function AdminDashboard() {
                         </div>
                       );
                     })()}
+                    {usuarioSelecionado.printLiveloTelefone && (
+                      <button
+                        type="button"
+                        onClick={() => handleVerificarPrint(usuarioSelecionado.id)}
+                        disabled={analisandoPrint}
+                        className="mb-4 w-full py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-bold transition-colors flex items-center justify-center gap-2"
+                      >
+                        {analisandoPrint ? "🤖 Analisando..." : (usuarioSelecionado.printLiveloVeredito && usuarioSelecionado.printLiveloVeredito !== "NAO_ANALISADO" ? "🔄 Reanalisar print com IA" : "🤖 Analisar print com IA")}
+                      </button>
+                    )}
                     {carregandoImagens && !usuarioSelecionado.printLiveloTelefone ? (
                       <div className="w-full h-64 bg-slate-700/50 animate-pulse rounded-xl flex items-center justify-center border border-slate-600">
                         <span className="text-slate-500">Baixando comprovante...</span>
