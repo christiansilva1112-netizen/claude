@@ -1,0 +1,197 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "rhel-openssl-3.0.x"]
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+model User {
+  id             String     @id @default(uuid())
+  nome           String
+  cpf            String     @unique
+  email          String     @unique
+  telefone       String
+  dataNascimento String
+  pix            String
+  tipoChavePix   String     @default("CPF") // CPF, TELEFONE, EMAIL, ALEATORIA
+  
+  // Imagens base64 (Em produção usaríamos AWS S3, aqui guardamos o Base64 por simplicidade inicial)
+  docFrente      String
+  docVerso       String
+  selfie         String
+  printLiveloTelefone String?
+  
+  // Credenciais da Livelo
+  liveloEmail    String?
+  liveloSenha    String?
+  
+  // Controle de Admin e Autenticação
+  isAdmin        Boolean    @default(false)
+  role           String     @default("USER") // USER, SUPER_ADMIN, ASSISTANT
+  senha          String?
+  
+  // Status de aprovação para receber o bônus
+  status         String     @default("PENDENTE") // PENDENTE, APROVADO, REJEITADO, PENDENCIA
+  motivoPendencia String?
+  contaUsada     Boolean    @default(false)
+  linkLiberado   Boolean    @default(false)
+  
+  // Dados de Assinatura Eletrônica Jurídica
+  assinaturaEletronica String?
+  assinaturaNome       String?
+  ipAssinatura         String?
+  assinadoEm           DateTime?
+  
+  indicadorId    String?    // ID de quem indicou este usuário
+  indicador      User?      @relation("UserReferrals", fields: [indicadorId], references: [id])
+  indicados      User[]     @relation("UserReferrals")
+  
+  approvedById   String?    // Quem aprovou esse usuário
+  approvedBy     User?      @relation("UserApprovals", fields: [approvedById], references: [id])
+  approvedUsers  User[]     @relation("UserApprovals")
+
+  ip             String?
+  saldoPago      Float      @default(0.0)
+  totalGanho     Float      @default(0.0) // Total ganho na trajetória toda (nunca zera)
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+
+  batchId        String?    // Lote de Pagamento
+  batch          PaymentBatch? @relation("UserPaymentBatch", fields: [batchId], references: [id])
+
+  // Credenciais Smiles (Criadas via automação da extensão)
+  smilesStatus   String?    @default("NAO_INICIADO") // NAO_INICIADO, PENDENTE_FILA, PROCESSANDO, SUCESSO, ERRO
+  smilesEmail    String?
+  smilesSenha    String?
+  smilesErro     String?
+
+  // Pagamentos recebidos
+  pagamentos     Payment[]
+
+  // Suporte e IA
+  tickets        Ticket[]
+  chatMessages   ChatMessage[]
+  saques         Withdrawal[]
+
+  // Contabilidade
+  operacoesContabeis AccountingOperation[]
+}
+
+model Withdrawal {
+  id              String   @id @default(uuid())
+  userId          String
+  user            User     @relation(fields: [userId], references: [id])
+  valor           Float                              // Valor em reais
+  chavePix        String                             // Chave PIX do destinatário
+  tipoChavePix    String   @default("CPF")           // CPF, CNPJ, EMAIL, PHONE, RANDOM
+  status          String   @default("PROCESSING")    // PROCESSING, COMPLETED, FAILED
+  correlationID   String   @unique                   // ID único para OpenPix
+  openpixPaymentId String?                           // ID retornado pela OpenPix
+  endToEndId      String?                            // Comprovante do BACEN
+  erroMotivo      String?                            // Motivo do erro se falhou
+  createdAt       DateTime @default(now())
+  completedAt     DateTime?
+}
+
+model Payment {
+  id          String   @id @default(uuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id])
+  valor       Float
+  descricao   String   @default("Pagamento de comissão")
+  createdAt   DateTime @default(now())
+}
+
+model SystemConfig {
+  id            String @id @default("config")
+  aviso         String @default("")
+  groupLink     String @default("")
+  activeBatchId String?
+}
+
+model AdminActivity {
+  id          String   @id @default(uuid())
+  adminId     String
+  action      String   // Ex: "APROVAR_USUARIO"
+  targetId    String   // ID do usuário aprovado
+  details     String?  // Ex: "Aprovou o cadastro de Joao"
+  createdAt   DateTime @default(now())
+}
+
+model AdminSession {
+  id          String   @id @default(uuid())
+  adminId     String
+  date        String   // YYYY-MM-DD para agrupar fácil
+  minutes     Int      @default(0) // Soma total de minutos no dia
+  lastPingAt  DateTime @default(now())
+  
+  @@unique([adminId, date])
+}
+
+model PaymentBatch {
+  id        String   @id @default(uuid())
+  name      String   // Ex: "Lote 1", "Lote 2"
+  aviso     String   @default("Aviso pendente")
+  status    String   @default("ACTIVE") // ACTIVE, LOCKED
+  liberadoSaque Boolean @default(false)
+  createdAt DateTime @default(now())
+  
+  users     User[]   @relation("UserPaymentBatch")
+}
+
+model ExportLog {
+  id            String   @id @default(uuid())
+  periodoInicio DateTime // Data/hora inicial do filtro usado
+  periodoFim    DateTime // Data/hora final do filtro usado
+  qtdRegistros  Int      // Quantos cadastros foram exportados
+  exportadoEm   DateTime @default(now()) // Quando o admin baixou
+}
+
+model Ticket {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  status    String   @default("OPEN") // OPEN, IN_PROGRESS, CLOSED
+  assunto   String
+  mensagem  String   @db.Text
+  resposta  String?  @db.Text
+  adminId   String?  // Quem atendeu
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model ChatMessage {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  sender    String   // "USER" or "BOT"
+  content   String   @db.Text
+  createdAt DateTime @default(now())
+}
+
+model AccountingOperation {
+  id                String   @id @default(uuid())
+  userId            String
+  user              User     @relation(fields: [userId], references: [id])
+  mesReferencia     String   // Formato YYYY-MM (ex: "2026-09")
+  campanhaNome      String   // Nome da promoção/campanha
+  receitaBruta      Float    // Valor bruto auferido na promoção
+  custoSmiles       Float    @default(0.0)
+  custoLivelo       Float    @default(0.0)
+  comissaoUso       Float    @default(50.0)
+  comissaoIndicacao Float    @default(0.0)
+  indicadorNome     String?
+  margemLiquida     Float    // Receita - Custos - Comissões (calculado)
+  observacoes       String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@index([mesReferencia])
+}

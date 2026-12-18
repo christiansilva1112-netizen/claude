@@ -1,0 +1,39 @@
+# =====================================================================
+# MODO SEGURO (lista branca): ignora TUDO na raiz e libera só o código
+# do sistema. Isso evita subir senhas, fotos de documentos de clientes,
+# planilhas, dumps do banco, certificados e relatórios jurídicos.
+# Para liberar algo novo na raiz, adicione uma linha "!/nome".
+# =====================================================================
+/*
+
+# --- Código do sistema (liberado) ---
+!/.gitignore
+!/src/
+!/prisma/
+!/public/
+!/package.json
+!/package-lock.json
+!/next.config.mjs
+!/jsconfig.json
+!/postcss.config.mjs
+!/eslint.config.mjs
+!/prisma.config.ts
+!/README.md
+!/AGENTS.md
+!/CLAUDE.md
+
+# --- Mesmo dentro das pastas liberadas, nunca subir ---
+node_modules/
+.next/
+*.db
+*.db-journal
+*.sqlite
+*.pem
+*.p12
+*.key
+.env*
+/src/generated/prisma
+*.tsbuildinfo
+next-env.d.ts
+.DS_Store
+npm-debug.log*
