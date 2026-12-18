@@ -6,10 +6,18 @@
 
 import { prisma } from "@/lib/prisma";
 
-// Número oficial da equipe que deve constar no cadastro da Livelo do cliente.
-// Pode ser sobrescrito por variável de ambiente sem mexer no código.
-export const NUMERO_OFICIAL_LIVELO =
-  process.env.NUMERO_OFICIAL_LIVELO || "(48) 99200-2570";
+// Números oficiais da equipe que podem constar no cadastro da Livelo do cliente.
+// Qualquer um deles é aceito. Pode ser sobrescrito por variável de ambiente
+// (lista separada por vírgula) sem mexer no código.
+export const NUMEROS_OFICIAIS_LIVELO = (
+  process.env.NUMEROS_OFICIAIS_LIVELO || "(48) 99200-2570, (48) 98840-3292"
+)
+  .split(",")
+  .map((n) => n.trim())
+  .filter(Boolean);
+
+// Texto amigável com os números aceitos (para exibir/retornar).
+export const NUMERO_OFICIAL_LIVELO = NUMEROS_OFICIAIS_LIVELO.join(" ou ");
 
 // Deixa só os dígitos de um telefone para comparar com segurança.
 function soDigitos(texto) {
@@ -23,7 +31,10 @@ function normalizarTelefone(texto) {
   return d;
 }
 
-const DIGITOS_OFICIAL = normalizarTelefone(NUMERO_OFICIAL_LIVELO);
+// Conjunto de números oficiais já normalizados (só dígitos, sem DDI).
+const DIGITOS_OFICIAIS = new Set(
+  NUMEROS_OFICIAIS_LIVELO.map((n) => normalizarTelefone(n))
+);
 
 /**
  * Normaliza a imagem recebida para { mimeType, base64 }.
@@ -171,7 +182,7 @@ Regras:
     const numeroEncontrado = parsed.numeroEncontrado || null;
     const digitosEncontrado = normalizarTelefone(numeroEncontrado);
     const contemNumeroOficial =
-      !!digitosEncontrado && digitosEncontrado === DIGITOS_OFICIAL;
+      !!digitosEncontrado && DIGITOS_OFICIAIS.has(digitosEncontrado);
 
     const ehTelaLivelo = !!parsed.ehTelaLivelo;
     const suspeitaEdicao = !!parsed.suspeitaEdicao;
