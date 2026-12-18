@@ -269,7 +269,8 @@ Regras:
  * @param {string} userId
  * @param {string} imagem  data URL base64 ou URL http(s) do print
  */
-export async function analisarESalvarPrintLivelo(userId, imagem) {
+export async function analisarESalvarPrintLivelo(userId, imagem, opcoes = {}) {
+  const { notificar = true } = opcoes;
   try {
     if (!userId || !imagem) return null;
     const resultado = await analisarPrintLivelo(imagem);
@@ -283,7 +284,9 @@ export async function analisarESalvarPrintLivelo(userId, imagem) {
     });
 
     // Se o print NÃO foi aprovado, avisa o cliente no WhatsApp para corrigir.
-    if (resultado.veredito !== "APROVADO") {
+    // (No fluxo do WhatsApp passamos notificar:false, pois a própria resposta
+    // da Gisele já informa o resultado — evita mensagem duplicada.)
+    if (notificar && resultado.veredito !== "APROVADO") {
       await notificarClientePrintProblema(userId, resultado).catch((e) =>
         console.error("[verificacao] Falha ao notificar cliente:", e)
       );

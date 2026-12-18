@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { valorBonusConta, totalIndicacoes, VALOR_CONTA } from "@/lib/commission";
 import { analisarESalvarPrintLivelo } from "@/lib/verificacao";
-import { waitUntil } from "@vercel/functions";
 
 // Cache em memória simples para deduplicação rápida na Vercel
 const cacheMensagensRecentes = new Set();
@@ -207,10 +206,23 @@ O usuário forneceu o CPF ${userPorCpf.cpf} e localizei seu cadastro:
         }
       });
 
-      // Analisa o print da Livelo com IA em background (não acessa conta de terceiro)
-      waitUntil(analisarESalvarPrintLivelo(usuarioParaAtualizar.id, imagemDetectadaUrl).catch(console.error));
+      // Analisa o print da Livelo com IA AGORA (sem notificar separado: a Gisele já informa).
+      let analisePrint = null;
+      try {
+        analisePrint = await analisarESalvarPrintLivelo(usuarioParaAtualizar.id, imagemDetectadaUrl, { notificar: false });
+      } catch (e) {
+        console.error("[Webhook] Falha ao analisar print:", e);
+      }
 
-      contextoUsuario += `\n[SISTEMA]: O usuário acabou de ENVIAR O PRINT/COMPROVANTE de atualização do telefone da Livelo! O link do print foi salvo no banco: "${imagemDetectadaUrl}". O cadastro dele foi reenviado para análise (status: PENDENTE). Comemore isso com ele no WhatsApp e avise que o time de suporte já vai analisar o comprovante!`;
+      if (analisePrint && analisePrint.veredito === "APROVADO") {
+        contextoUsuario += `\n[SISTEMA]: O usuário enviou o PRINT da Livelo e a verificação automática APROVOU: o número oficial ${analisePrint.numeroOficialEsperado} está no cadastro dele. Comemore de forma calorosa, confirme que está tudo certo com o telefone e que o cadastro seguiu para a análise final da equipe para liberar o bônus!`;
+      } else if (analisePrint && analisePrint.veredito === "DUVIDA") {
+        contextoUsuario += `\n[SISTEMA]: O usuário enviou o PRINT da Livelo, mas a verificação viu que o TELEFONE no print NÃO é o nosso número oficial. Avise com gentileza que para liberar o bônus o telefone da conta Livelo precisa ser ${analisePrint.numeroOficialEsperado}, ensine o passo a passo (Perfil > Dados Cadastrais > Telefone) e peça um novo print depois de trocar.`;
+      } else if (analisePrint && analisePrint.veredito === "REPROVADO") {
+        contextoUsuario += `\n[SISTEMA]: O usuário enviou uma imagem como comprovante, mas a verificação NÃO reconheceu como uma tela real da Livelo (pode não ser a Livelo ou parecer editada). Peça gentilmente um print direto da tela de Dados Cadastrais da Livelo, original e sem cortes, mostrando o telefone ${analisePrint.numeroOficialEsperado}.`;
+      } else {
+        contextoUsuario += `\n[SISTEMA]: O usuário acabou de ENVIAR O PRINT/COMPROVANTE da Livelo (salvo no sistema). Agradeça e avise que a equipe vai conferir o comprovante.`;
+      }
     }
 
     // Detecção e auto-update de senha
