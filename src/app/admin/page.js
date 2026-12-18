@@ -4137,6 +4137,34 @@ export default function AdminDashboard() {
 
                   <div className="bg-slate-800 p-6 rounded-2xl border border-slate-700/50 space-y-4">
                     <h3 className="text-xl font-bold text-white flex items-center gap-2 mb-6"><span className="text-2xl">📱</span> Comprovante Livelo / Telefone</h3>
+                    {(() => {
+                      const vd = usuarioSelecionado.printLiveloVeredito;
+                      if (!vd || vd === "NAO_ANALISADO") {
+                        return (
+                          <div className="mb-4 p-3 rounded-xl border border-slate-700 bg-slate-900/60 text-xs text-slate-400">
+                            🤖 IA ainda não analisou este print.
+                          </div>
+                        );
+                      }
+                      let a = {};
+                      try { a = JSON.parse(usuarioSelecionado.printLiveloAnalise || "{}"); } catch { a = {}; }
+                      const estilos = {
+                        APROVADO: { classe: "border-emerald-500/40 bg-emerald-500/10 text-emerald-300", icone: "✅", texto: "Número oficial confirmado no print" },
+                        DUVIDA:   { classe: "border-amber-500/40 bg-amber-500/10 text-amber-300",       icone: "⚠️", texto: "Tela da Livelo, mas o número não confere (conferir)" },
+                        REPROVADO:{ classe: "border-red-500/40 bg-red-500/10 text-red-300",             icone: "⛔", texto: "Print suspeito ou não é tela da Livelo" },
+                        ERRO:     { classe: "border-slate-500/40 bg-slate-500/10 text-slate-300",       icone: "❓", texto: "Não foi possível analisar automaticamente" },
+                      };
+                      const e = estilos[vd] || estilos.ERRO;
+                      return (
+                        <div className={`mb-4 p-3 rounded-xl border ${e.classe} text-xs space-y-1`}>
+                          <div className="font-black uppercase tracking-wider">{e.icone} Verificação IA: {vd}</div>
+                          <div>{e.texto}</div>
+                          {a.numeroEncontrado && <div>📞 Número lido no print: <strong>{a.numeroEncontrado}</strong> (esperado: {a.numeroOficialEsperado})</div>}
+                          {a.observacao && <div className="text-slate-400 italic">"{a.observacao}"</div>}
+                          {typeof a.confianca === "number" && <div className="text-slate-500">Confiança da IA: {a.confianca}%</div>}
+                        </div>
+                      );
+                    })()}
                     {carregandoImagens && !usuarioSelecionado.printLiveloTelefone ? (
                       <div className="w-full h-64 bg-slate-700/50 animate-pulse rounded-xl flex items-center justify-center border border-slate-600">
                         <span className="text-slate-500">Baixando comprovante...</span>

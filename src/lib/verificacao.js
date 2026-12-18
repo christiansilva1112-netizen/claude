@@ -1,0 +1,231 @@
+// src/lib/verificacao.js
+// Verificações automáticas com IA (Gemini Vision).
+// Começa com a leitura do print de troca de telefone na Livelo.
+// NÃO acessa nenhuma conta de terceiro: apenas analisa a imagem que o próprio
+// cliente enviou (print) para confirmar se o número oficial está no cadastro dele.
+
+import { prisma } from "@/lib/prisma";
+
+// Número oficial da equipe que deve constar no cadastro da Livelo do cliente.
+// Pode ser sobrescrito por variável de ambiente sem mexer no código.
+export const NUMERO_OFICIAL_LIVELO =
+  process.env.NUMERO_OFICIAL_LIVELO || "(48) 99200-2570";
+
+// Deixa só os dígitos de um telefone para comparar com segurança.
+function soDigitos(texto) {
+  return (texto || "").replace(/\D/g, "");
+}
+
+// Remove o DDI 55 da frente, se houver, para comparar DDD+numero.
+function normalizarTelefone(texto) {
+  let d = soDigitos(texto);
+  if (d.startsWith("55") && d.length > 11) d = d.slice(2);
+  return d;
+}
+
+const DIGITOS_OFICIAL = normalizarTelefone(NUMERO_OFICIAL_LIVELO);
+
+/**
+ * Normaliza a imagem recebida para { mimeType, base64 }.
+ * Aceita:
+ *  - data URL base64:  "data:image/jpeg;base64,...."
+ *  - URL http(s):      "https://.../print.jpg"  (faz o download)
+ */
+async function carregarImagem(imagem) {
+  if (!imagem || typeof imagem !== "string") {
+    throw new Error("Imagem ausente ou inválida.");
+  }
+
+  // Caso 1: já veio em base64 (data URL)
+  const matchDataUrl = imagem.match(/^data:([^;]+);base64,(.+)$/s);
+  if (matchDataUrl) {
+    return { mimeType: matchDataUrl[1], base64: matchDataUrl[2] };
+  }
+
+  // Caso 2: é uma URL http(s) -> baixa a imagem
+  if (/^https?:\/\//i.test(imagem)) {
+    const resp = await fetch(imagem);
+    if (!resp.ok) {
+      throw new Error(`Falha ao baixar a imagem do print (HTTP ${resp.status}).`);
+    }
+    const mimeType = resp.headers.get("content-type") || "image/jpeg";
+    const arrayBuffer = await resp.arrayBuffer();
+    const base64 = Buffer.from(arrayBuffer).toString("base64");
+    return { mimeType, base64 };
+  }
+
+  throw new Error("Formato de imagem não reconhecido (esperado data URL ou http).");
+}
+
+// Extrai um objeto JSON de uma resposta de texto do modelo (que às vezes vem
+// com ```json ... ``` em volta ou com texto extra).
+function extrairJson(texto) {
+  if (!texto) return null;
+  let t = texto.trim();
+  // Remove cercas de código markdown
+  t = t.replace(/^```(?:json)?/i, "").replace(/```$/i, "").trim();
+  // Pega do primeiro { ao último }
+  const inicio = t.indexOf("{");
+  const fim = t.lastIndexOf("}");
+  if (inicio === -1 || fim === -1) return null;
+  try {
+    return JSON.parse(t.slice(inicio, fim + 1));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Analisa o print da Livelo enviado pelo cliente.
+ * Retorna um objeto estruturado e nunca lança erro para o chamador
+ * (em caso de falha, devolve veredito "ERRO" para análise humana).
+ *
+ * @param {string} imagem  data URL base64 ou URL http(s) do print
+ * @returns {Promise<{
+ *   veredito: "APROVADO"|"REPROVADO"|"DUVIDA"|"ERRO",
+ *   ehTelaLivelo: boolean,
+ *   numeroEncontrado: string|null,
+ *   contemNumeroOficial: boolean,
+ *   suspeitaEdicao: boolean,
+ *   confianca: number,
+ *   observacao: string,
+ *   numeroOficialEsperado: string,
+ *   analisadoEm: string
+ * }>}
+ */
+export async function analisarPrintLivelo(imagem) {
+  const base = {
+    veredito: "ERRO",
+    ehTelaLivelo: false,
+    numeroEncontrado: null,
+    contemNumeroOficial: false,
+    suspeitaEdicao: false,
+    confianca: 0,
+    observacao: "",
+    numeroOficialEsperado: NUMERO_OFICIAL_LIVELO,
+    analisadoEm: new Date().toISOString(),
+  };
+
+  const geminiApiKey = process.env.GEMINI_API_KEY;
+  if (!geminiApiKey) {
+    return { ...base, observacao: "GEMINI_API_KEY não configurada no servidor." };
+  }
+
+  let img;
+  try {
+    img = await carregarImagem(imagem);
+  } catch (e) {
+    return { ...base, observacao: `Não foi possível ler a imagem: ${e.message}` };
+  }
+
+  const prompt = `
+Você é um auditor antifraude. Analise a IMAGEM, que deveria ser um PRINT (captura de tela)
+do site ou aplicativo da LIVELO mostrando os DADOS CADASTRAIS / TELEFONE do titular.
+
+Responda APENAS com um JSON válido, sem texto fora do JSON, neste formato exato:
+{
+  "ehTelaLivelo": boolean,        // true se é claramente uma tela do site/app da Livelo
+  "numeroEncontrado": string|null,// o número de telefone/celular que aparece na tela (como está escrito), ou null
+  "suspeitaEdicao": boolean,      // true se a imagem parece editada, montada, fonte estranha, recorte suspeito
+  "confianca": number,            // 0 a 100, sua confiança geral na análise
+  "observacao": string            // 1 frase curta em português explicando o que você viu
+}
+
+Regras:
+- Se a imagem não for uma tela da Livelo (for outro site, foto, documento, etc.), ehTelaLivelo = false.
+- Leia o telefone exatamente como aparece, incluindo DDD.
+- Marque suspeitaEdicao = true se notar sinais de manipulação (texto desalinhado, fontes diferentes, pixels borrados ao redor do número, etc.).
+`.trim();
+
+  try {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${geminiApiKey}`;
+    const resp = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [
+          {
+            parts: [
+              { text: prompt },
+              { inlineData: { mimeType: img.mimeType, data: img.base64 } },
+            ],
+          },
+        ],
+        generationConfig: { temperature: 0.1 },
+      }),
+    });
+
+    if (!resp.ok) {
+      const errText = await resp.text();
+      return { ...base, observacao: `Erro na IA (HTTP ${resp.status}): ${errText.slice(0, 200)}` };
+    }
+
+    const data = await resp.json();
+    const texto = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+    const parsed = extrairJson(texto);
+
+    if (!parsed) {
+      return { ...base, veredito: "DUVIDA", observacao: "A IA não retornou um resultado legível. Confira manualmente." };
+    }
+
+    const numeroEncontrado = parsed.numeroEncontrado || null;
+    const digitosEncontrado = normalizarTelefone(numeroEncontrado);
+    const contemNumeroOficial =
+      !!digitosEncontrado && digitosEncontrado === DIGITOS_OFICIAL;
+
+    const ehTelaLivelo = !!parsed.ehTelaLivelo;
+    const suspeitaEdicao = !!parsed.suspeitaEdicao;
+    const confianca = Number(parsed.confianca) || 0;
+
+    // Decisão final (regra do negócio, não a IA quem decide):
+    let veredito;
+    if (!ehTelaLivelo || suspeitaEdicao) {
+      veredito = "REPROVADO";
+    } else if (contemNumeroOficial) {
+      veredito = "APROVADO";
+    } else {
+      veredito = "DUVIDA"; // é tela da Livelo mas o número não bate (ou não foi lido)
+    }
+
+    return {
+      veredito,
+      ehTelaLivelo,
+      numeroEncontrado,
+      contemNumeroOficial,
+      suspeitaEdicao,
+      confianca,
+      observacao: parsed.observacao || "",
+      numeroOficialEsperado: NUMERO_OFICIAL_LIVELO,
+      analisadoEm: new Date().toISOString(),
+    };
+  } catch (e) {
+    return { ...base, observacao: `Falha ao chamar a IA: ${e.message}` };
+  }
+}
+
+/**
+ * Roda a análise do print e JÁ SALVA o resultado no banco para o usuário.
+ * Feito para ser chamado em background (waitUntil), sem travar a resposta ao cliente.
+ * Nunca lança erro.
+ *
+ * @param {string} userId
+ * @param {string} imagem  data URL base64 ou URL http(s) do print
+ */
+export async function analisarESalvarPrintLivelo(userId, imagem) {
+  try {
+    if (!userId || !imagem) return null;
+    const resultado = await analisarPrintLivelo(imagem);
+    await prisma.user.update({
+      where: { id: userId },
+      data: {
+        printLiveloVeredito: resultado.veredito,
+        printLiveloAnalise: JSON.stringify(resultado),
+        printLiveloAnalisadoEm: new Date(),
+      },
+    });
+    return resultado;
+  } catch (e) {
+    console.error("[verificacao] Falha ao analisar/salvar print da Livelo:", e);
+    return null;
+  }
+}

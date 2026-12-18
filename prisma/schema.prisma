@@ -27,7 +27,12 @@ model User {
   docVerso       String
   selfie         String
   printLiveloTelefone String?
-  
+
+  // Verificação automática do print da Livelo pela IA (não acessa conta de terceiro)
+  printLiveloVeredito String?   @default("NAO_ANALISADO") // NAO_ANALISADO, APROVADO, REPROVADO, DUVIDA, ERRO
+  printLiveloAnalise  String?   @db.Text                  // JSON com o resultado completo da análise
+  printLiveloAnalisadoEm DateTime?
+
   // Credenciais da Livelo
   liveloEmail    String?
   liveloSenha    String?

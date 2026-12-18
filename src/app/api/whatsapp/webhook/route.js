@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { valorBonusConta, totalIndicacoes, VALOR_CONTA } from "@/lib/commission";
+import { analisarESalvarPrintLivelo } from "@/lib/verificacao";
+import { waitUntil } from "@vercel/functions";
 
 // Cache em memória simples para deduplicação rápida na Vercel
 const cacheMensagensRecentes = new Set();
@@ -204,6 +206,9 @@ O usuário forneceu o CPF ${userPorCpf.cpf} e localizei seu cadastro:
           motivoPendencia: novoMotivo
         }
       });
+
+      // Analisa o print da Livelo com IA em background (não acessa conta de terceiro)
+      waitUntil(analisarESalvarPrintLivelo(usuarioParaAtualizar.id, imagemDetectadaUrl).catch(console.error));
 
       contextoUsuario += `\n[SISTEMA]: O usuário acabou de ENVIAR O PRINT/COMPROVANTE de atualização do telefone da Livelo! O link do print foi salvo no banco: "${imagemDetectadaUrl}". O cadastro dele foi reenviado para análise (status: PENDENTE). Comemore isso com ele no WhatsApp e avise que o time de suporte já vai analisar o comprovante!`;
     }

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { calculateUserFinance, syncUserToSheets } from "@/lib/finance";
+import { analisarESalvarPrintLivelo } from "@/lib/verificacao";
 import { waitUntil } from "@vercel/functions";
 
 export const dynamic = 'force-dynamic';
@@ -207,6 +208,11 @@ export async function POST(request) {
 
     // Sincroniza planilha em background para não travar a resposta
     waitUntil(syncUserToSheets(updatedUser, "atualizar_cadastro").catch(console.error));
+
+    // Se o cliente acabou de enviar um NOVO print da Livelo, analisa com IA em background
+    if (printLiveloTelefone) {
+      waitUntil(analisarESalvarPrintLivelo(updatedUser.id, printLiveloTelefone).catch(console.error));
+    }
 
     return NextResponse.json({
       success: true,
