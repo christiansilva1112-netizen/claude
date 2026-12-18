@@ -9,6 +9,9 @@
 export async function enviarMensagemZapi(telefone, texto) {
   const instanceId = process.env.ZAPI_INSTANCE_ID;
   const token = process.env.ZAPI_TOKEN;
+  // Token de Segurança da conta (Client-Token). Se não houver um específico,
+  // cai no token da instância (compatível com contas sem esse recurso ligado).
+  const clientToken = process.env.ZAPI_CLIENT_TOKEN || token;
 
   if (!instanceId || !token) {
     console.error("[ZAPI] Credenciais Z-API ausentes (ZAPI_INSTANCE_ID / ZAPI_TOKEN).");
@@ -24,7 +27,7 @@ export async function enviarMensagemZapi(telefone, texto) {
       `https://api.z-api.io/instances/${instanceId}/token/${token}/send-text`,
       {
         method: "POST",
-        headers: { "Content-Type": "application/json", "Client-Token": token },
+        headers: { "Content-Type": "application/json", "Client-Token": clientToken },
         body: JSON.stringify({ phone: to, message: texto }),
       }
     );

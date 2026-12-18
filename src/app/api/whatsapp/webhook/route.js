@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { valorBonusConta, totalIndicacoes, VALOR_CONTA } from "@/lib/commission";
 import { analisarESalvarPrintLivelo } from "@/lib/verificacao";
+import { enviarMensagemZapi } from "@/lib/zapi";
 
 // Cache em memória simples para deduplicação rápida na Vercel
 const cacheMensagensRecentes = new Set();
@@ -12,40 +13,6 @@ if (typeof global !== "undefined") {
     global.intervaloLimpezaCacheZapi = setInterval(() => {
       cacheMensagensRecentes.clear();
     }, 120000);
-  }
-}
-
-// Envia resposta usando Z-API
-async function enviarMensagemZapi(telefone, texto) {
-  const instanceId = process.env.ZAPI_INSTANCE_ID;
-  const token = process.env.ZAPI_TOKEN;
-  
-  if (!instanceId || !token) {
-    console.error("[ZAPI] Credenciais Z-API ausentes.");
-    return;
-  }
-
-  const cleanPhone = telefone.replace(/\D/g, "");
-  const to = cleanPhone.startsWith("55") ? cleanPhone : "55" + cleanPhone;
-
-  try {
-    const res = await fetch(`https://api.z-api.io/instances/${instanceId}/token/${token}/send-text`, {
-      method: "POST",
-      headers: { 
-        "Content-Type": "application/json",
-        "Client-Token": token
-      },
-      body: JSON.stringify({ phone: to, message: texto })
-    });
-
-    if (!res.ok) {
-      const errText = await res.text();
-      console.error("[ZAPI] Erro ao enviar mensagem:", errText);
-    } else {
-      console.log(`[ZAPI] Mensagem enviada com sucesso para ${to}`);
-    }
-  } catch (err) {
-    console.error("[ZAPI] Falha de conexão:", err);
   }
 }
 
